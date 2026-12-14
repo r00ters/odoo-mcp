@@ -27,6 +27,11 @@ from .agent_tools import (
 )
 from .audit import record_write_event
 from .draft_bill_write import draft_bill_metadata, is_draft_bill_write
+from .draft_bill_create import (
+    bill_create_metadata,
+    check_bill_defaults,
+    needs_bill_exception,
+)
 from .diagnostics import (
     DESTRUCTIVE_METHODS,
     JSON2_POSITIONAL_ARG_MAP,
@@ -281,6 +286,7 @@ def validate_write(
             }
 
         line_fields_metadata = None
+        recheck_bill = False
         metadata_source = "input" if fields_metadata is not None else "none"
         if fields_metadata is None and use_live_metadata:
             metadata_source = "server"
@@ -319,6 +325,15 @@ def validate_write(
                 # Use the same resolved instance and trusted live source as the
                 # parent. Client-supplied metadata can never authorize children.
                 line_fields_metadata = odoo.get_model_fields("account.move.line")
+            if values_list is None and needs_bill_exception(
+                model, operation, values or {}, context or {}, fields_metadata
+            ):
+                if record_ids:
+                    raise ValueError("Vendor bill creation does not take record IDs")
+                fields_metadata = bill_create_metadata(
+                    odoo, values or {}, context or {}, fields_metadata
+                )
+                recheck_bill = True
         report = validate_write_report(
             model=model,
             operation=operation,
@@ -341,6 +356,7 @@ def validate_write(
                 _app_context(ctx),
                 report,
                 resolved_binary_values=resolved_binary_values or None,
+                recheck_bill=recheck_bill,
             )
             report["approval_status"] = {
                 "stored": stored,
@@ -531,6 +547,8 @@ def _execute_approved_write_gated(
             draft_bill_metadata(
                 odoo, record_ids, values, context, odoo.get_model_fields(model)
             )
+        if validation_record.get("recheck_bill"):
+            check_bill_defaults(odoo, values, context)
         result = odoo.execute_method(model, operation, *args, **kwargs)
         app_context.write_approvals.pop(str(approval.get("token", "")), None)
         return {
