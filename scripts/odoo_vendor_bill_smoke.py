@@ -46,9 +46,14 @@ async def check_bill(target, transport, api_key=None):
         return result[0] if isinstance(result, list) else result
 
     company = rpc("res.company", "search", [], limit=1)[0]
-    country = rpc("res.country", "search", [["code", "=", "IT"]], limit=1)[0]
-    if transport == "xmlrpc":
-        rpc("res.company", "write", [company], {"country_id": country})
+    fiscal_country = rpc(
+        "res.company", "read", [company], fields=["account_fiscal_country_id"]
+    )[0]["account_fiscal_country_id"]
+    if fiscal_country:
+        country = fiscal_country[0]
+    else:
+        country = rpc("res.country", "search", [["code", "=", "IT"]], limit=1)[0]
+        rpc("res.company", "write", [company], {"account_fiscal_country_id": country})
     account_company = (
         {"company_ids": [[6, 0, [company]]]}
         if "company_ids" in client.get_model_fields("account.account")
